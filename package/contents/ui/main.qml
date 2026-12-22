@@ -778,7 +778,7 @@ PlasmoidItem {
         if (on) b[label] = true; else delete b[label]
         busy = b
     }
-    function callService(domain, service, entity, data, label) {
+    function callService(domain, service, entity, data, label, then) {
         label = label || service
         setBusy(label, true)
         if (!isHA) {
@@ -786,6 +786,7 @@ PlasmoidItem {
             rest.command(domain, service, key, data, (success, message) => {
                 setBusy(label, false)
                 if (!success) notify(i18n("Command failed"), message || service, "dialog-error")
+                if (then) then(success)
             })
             return
         }
@@ -794,6 +795,7 @@ PlasmoidItem {
         send(msg, (success, err) => {
             setBusy(label, false)
             if (!success) notify(i18n("Command failed"), err && err.message ? err.message : service, "dialog-error")
+            if (then) then(success)
         }, 30000)
     }
     function toggleLock() { callService("lock", locked ? "unlock" : "lock", eid("lock", "lock"), null, "lock") }
@@ -823,7 +825,30 @@ PlasmoidItem {
     function toggleDefrost() { callService("switch", isOn("switch", "defrost") ? "turn_off" : "turn_on", eid("switch", "defrost"), null, "defrost") }
     function toggleSentry() { callService("switch", sentry ? "turn_off" : "turn_on", eid("switch", "sentry_mode"), null, "sentry") }
     function flashLights() { callService("button", "press", eid("button", "flash_lights"), null, "flash") }
-    function wake() { callService("button", "press", eid("button", "wake"), null, "wake") }
+    // The car takes 10-30 s to come online after a wake, and Home Assistant's
+    // Tesla integrations poll it only every few minutes, so the widget would keep
+    // showing it asleep. Until it's online (at most 2 min), stay "Waking" and ask
+    // for fresh data every 10 s: HA refreshes the car's entities, the cloud
+    // backends poll. Same as the Mac and Windows apps.
+    function wake() {
+        callService("button", "press", eid("button", "wake"), null, "wake", (ok) => {
+            if (!ok || awake) return
+            setBusy("wake", true)
+            wakeFollow.tries = 0
+            wakeFollow.restart()
+        })
+    }
+    Timer {
+        id: wakeFollow
+        property int tries: 0
+        interval: 10000; repeat: true
+        onTriggered: {
+            if (root.awake || ++tries > 12) { stop(); root.setBusy("wake", false); return }
+            if (root.isHA) root.send({ type: "call_service", domain: "homeassistant", service: "update_entity",
+                                       target: { entity_id: root.eid("binary_sensor", "status") } }, null, 30000)
+            else rest.refreshSoon()
+        }
+    }
     function homelink() { callService("button", "press", eid("button", "homelink"), null, "homelink") }
     function toggleChargePort() {
         callService("cover", sv("cover", "charge_port_door") === "open" ? "close_cover" : "open_cover", eid("cover", "charge_port_door"), null, "port")

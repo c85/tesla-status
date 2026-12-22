@@ -62,6 +62,7 @@ final class Store {
     @ObservationIgnored private var prefsTask: Task<Void, Never>?
     @ObservationIgnored private var disarmTask: Task<Void, Never>?
     @ObservationIgnored private var errorTask: Task<Void, Never>?
+    @ObservationIgnored private var wakeTask: Task<Void, Never>?
     @ObservationIgnored private var lastMsgAt = 0.0
     @ObservationIgnored private var ticks = 0
     @ObservationIgnored private var connSig = ""
@@ -813,7 +814,8 @@ final class Store {
 
     // MARK: actions
 
-    func callService(_ domain: String, _ service: String, _ entity: String, _ data: JSONObject? = nil, label: String) {
+    func callService(_ domain: String, _ service: String, _ entity: String, _ data: JSONObject? = nil, label: String,
+                     then: (@MainActor (Bool) -> Void)? = nil) {
         busy.insert(label)
         if !isHA {
             let key = String(entity.dropFirst("\(domain).\(prefix)_".count))
@@ -822,6 +824,7 @@ final class Store {
                 let (ok, msg) = await self.cloud.command(domain, service, key, data ?? [:])
                 self.busy.remove(label)
                 if !ok { self.showActionError(msg.isEmpty ? service : msg) }
+                then?(ok)
             }
             return
         }
@@ -831,6 +834,7 @@ final class Store {
             guard let self else { return }
             self.busy.remove(label)
             if !ok { self.showActionError((err as? JSONObject)?.str("message") ?? "\(service) failed") }
+            then?(ok)
         }
     }
     private func showActionError(_ msg: String) {
@@ -885,7 +889,32 @@ final class Store {
     func toggleDefrost() { callService("switch", isOn("switch", "defrost") ? "turn_off" : "turn_on", eid("switch", "defrost"), label: "defrost") }
     func toggleSentry() { callService("switch", sentry ? "turn_off" : "turn_on", eid("switch", "sentry_mode"), label: "sentry") }
     func flashLights() { callService("button", "press", eid("button", "flash_lights"), label: "flash") }
-    func wake() { callService("button", "press", eid("button", "wake"), label: "wake") }
+    /// The car takes 10-30 s to come online after a wake, and Home Assistant's
+    /// Tesla integrations poll it only every few minutes, so the app would keep
+    /// showing it asleep. Until it's online (at most 2 min), stay "Waking" and ask
+    /// for fresh data every 10 s: HA refreshes the car's entities, the cloud
+    /// backends poll.
+    func wake() {
+        callService("button", "press", eid("button", "wake"), label: "wake") { [weak self] ok in
+            guard let self, ok, !self.awake else { return }
+            self.busy.insert("wake")
+            self.wakeTask?.cancel()
+            self.wakeTask = Task { [weak self] in
+                for _ in 0..<12 {
+                    try? await Task.sleep(nanoseconds: 10_000_000_000)
+                    guard let self, !Task.isCancelled else { return }
+                    if self.awake { break }
+                    if self.isHA {
+                        _ = self.send(["type": "call_service", "domain": "homeassistant", "service": "update_entity",
+                                       "target": ["entity_id": self.eid("binary_sensor", "status")]], timeout: 30)
+                    } else {
+                        self.cloud.refreshSoon()
+                    }
+                }
+                self?.busy.remove("wake")
+            }
+        }
+    }
     func homelink() { callService("button", "press", eid("button", "homelink"), label: "homelink") }
     func toggleChargePort() {
         callService("cover", sv("cover", "charge_port_door") == "open" ? "close_cover" : "open_cover", eid("cover", "charge_port_door"), label: "port")

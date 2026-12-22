@@ -104,7 +104,7 @@ PlasmaExtras.Representation {
             SoftButton {
                 visible: !root.awake && root.has("button", "wake")
                 icon.name: "system-shutdown"
-                text: full.armed === "wake" ? i18n("Wake?") : i18n("Wake")
+                text: root.isBusy("wake") ? i18n("Waking…") : full.armed === "wake" ? i18n("Wake?") : i18n("Wake")
                 checked: full.armed === "wake"
                 enabled: root.connState === "live" && !root.isBusy("wake")
                 onClicked: if (full.confirm("wake", true)) root.wake()

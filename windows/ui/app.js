@@ -139,7 +139,7 @@
         h("div", { class: "sub ellipsis" }, m.statusLine)),
       // Same as the Mac and Linux versions: power icon and "Wake", highlighted while it waits
       // for the confirming second click.
-      !m.awake && T.has("button", "wake") && btn("power", ui.armed === "wake" ? "Wake?" : "Wake", {
+      !m.awake && T.has("button", "wake") && btn("power", T.isBusy("wake") ? "Waking…" : ui.armed === "wake" ? "Wake?" : "Wake", {
         "aria-pressed": String(ui.armed === "wake"), disabled: !live() || T.isBusy("wake"),
         title: "Wake the car to refresh its data (click twice)",
         onclick: () => { if (confirmed("wake", true)) T.wake(); },
