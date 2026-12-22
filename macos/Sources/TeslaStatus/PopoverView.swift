@@ -95,7 +95,7 @@ private struct Header: View {
                 Button {
                     if s.confirm("wake") { s.wake() }
                 } label: {
-                    Label(s.armed == "wake" ? "Wake?" : "Wake", systemImage: "power")
+                    Label(s.busy.contains("wake") ? "Waking…" : s.armed == "wake" ? "Wake?" : "Wake", systemImage: "power")
                         .labelStyle(.titleAndIcon)
                 }
                 .buttonStyle(SoftButtonStyle(on: s.armed == "wake"))

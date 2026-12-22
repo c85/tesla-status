@@ -972,7 +972,7 @@
     if (on) b[label] = true; else delete b[label];
     T.busy = b;
   }
-  T.callService = function (domain, service, entity, data, label) {
+  T.callService = function (domain, service, entity, data, label, then) {
     label = label || service;
     setBusy(label, true);
     changed();
@@ -980,6 +980,7 @@
       setBusy(label, false);
       changed();
       if (!success) notify("Command failed", message || service);
+      if (then) then(success);
     };
     if (!isHA()) {
       const key = entity.slice((domain + "." + prefix() + "_").length);
@@ -1010,7 +1011,28 @@
   T.toggleDefrost = () => call("switch", isOn("switch", "defrost") ? "turn_off" : "turn_on", eid("switch", "defrost"), null, "defrost");
   T.toggleSentry = () => call("switch", T.model().sentry ? "turn_off" : "turn_on", eid("switch", "sentry_mode"), null, "sentry");
   T.flashLights = () => call("button", "press", eid("button", "flash_lights"), null, "flash");
-  T.wake = () => call("button", "press", eid("button", "wake"), null, "wake");
+  // The car takes 10-30 s to come online after a wake, and Home Assistant's Tesla integrations
+  // poll it only every few minutes, so the app would keep showing it asleep. Until it's online
+  // (at most 2 min), stay "Waking" and ask for fresh data every 10 s: HA refreshes the car's
+  // entities, the cloud backends poll. Same as the Mac and Linux versions.
+  let wakeTimer = null;
+  T.wake = () => call("button", "press", eid("button", "wake"), null, "wake", (ok) => {
+    if (!ok || T.model().awake) return;
+    clearInterval(wakeTimer);
+    setBusy("wake", true);
+    changed();
+    let tries = 0;
+    wakeTimer = setInterval(() => {
+      if (T.model().awake || ++tries > 12) {
+        clearInterval(wakeTimer);
+        setBusy("wake", false);
+        return changed();
+      }
+      if (isHA()) send({ type: "call_service", domain: "homeassistant", service: "update_entity",
+        target: { entity_id: eid("binary_sensor", "status") } }, null, 30000);
+      else refreshSoon();
+    }, 10000);
+  });
   T.homelink = () => call("button", "press", eid("button", "homelink"), null, "homelink");
   T.toggleChargePort = () => call("cover", sv("cover", "charge_port_door") === "open" ? "close_cover" : "open_cover", eid("cover", "charge_port_door"), null, "port");
   T.toggleCharging = () => call("switch", T.model().charging ? "turn_off" : "turn_on", eid("switch", "charge"), null, "charge");
